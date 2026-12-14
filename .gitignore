@@ -1,0 +1,8 @@
+.build/
+Frontend/node_modules/
+Frontend/dist/
+Sources/NXJCE/Resources/Web/
+dist/
+build/
+*.xcuserstate
+.DS_Store
