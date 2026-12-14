@@ -11,7 +11,21 @@ function App() {
   const [page,setPage] = useState('dashboard'); const [state,setState] = useState<State>(empty); const [connected,setConnected] = useState(false)
   const token = useMemo(() => new URLSearchParams(location.search).get('token') || '', [])
   const send = (message: object) => { if ((window as any).nxSocket?.readyState === WebSocket.OPEN) (window as any).nxSocket.send(JSON.stringify(message)) }
-  useEffect(() => { const ws = new WebSocket(`ws://${location.host}/ws?token=${token}`); (window as any).nxSocket=ws; ws.onopen=()=>setConnected(true); ws.onclose=()=>setConnected(false); ws.onmessage=e=>{try{setState(JSON.parse(e.data))}catch{}}; return ()=>ws.close() }, [token])
+  useEffect(() => {
+    let cancelled=false; let ws: WebSocket|undefined; let retry: ReturnType<typeof setTimeout>|undefined
+    const connect = (sessionToken:string) => {
+      if (cancelled) return
+      ws = new WebSocket(`ws://${location.host}/ws?token=${encodeURIComponent(sessionToken)}`)
+      ;(window as any).nxSocket=ws
+      ws.onopen=()=>setConnected(true)
+      ws.onmessage=e=>{try{setState(JSON.parse(e.data))}catch{}}
+      ws.onclose=()=>{setConnected(false); if(!cancelled) retry=setTimeout(()=>connect(sessionToken),1000)}
+      ws.onerror=()=>ws?.close()
+    }
+    const boot = token ? Promise.resolve(token) : fetch('/api/session').then(r=>r.json()).then(x=>x.token as string)
+    boot.then(connect).catch(()=>{if(!cancelled) retry=setTimeout(()=>location.reload(),1500)})
+    return ()=>{cancelled=true; if(retry) clearTimeout(retry); ws?.close()}
+  }, [token])
   return <div className="app-shell"><aside className="sidebar"><div className="brand"><div className="brand-mark"><Radio size={18}/></div><div><div className="brand-name">NX-JCE</div><div className="brand-sub">CONTROL CENTER</div></div></div><nav>{pages.map(p=>{const Icon=p.icon;return <button key={p.id} className={page===p.id?'nav-item active':'nav-item'} onClick={()=>setPage(p.id)}><Icon size={17}/><span>{p.label}</span>{p.id==='diagnostics'&&<span className="nav-dot"/>}</button>})}</nav><div className="sidebar-bottom"><div className="local-chip"><Wifi size={14}/><span>LOCAL ONLY</span><i/></div><div className="version">NX-JCE <span>v0.1.0</span></div></div></aside><main className="main"><header className="topbar"><div><div className="eyebrow">MACOS / LOCAL SESSION</div><h1>{pages.find(p=>p.id===page)?.label}</h1></div><div className="top-actions"><div className={connected?'live-badge':'live-badge offline'}><i/> {connected?'LIVE':'OFFLINE'}</div><button className="icon-button" title="Settings" onClick={()=>setPage('settings')}><Settings size={18}/></button><button className="avatar">R</button></div></header><div className="content">{page==='dashboard'&&<Dashboard state={state} send={send} setPage={setPage}/>} {page==='controller'&&<Controller state={state} send={send}/>} {page==='keyboard'&&<KeyboardPage state={state} send={send}/>} {page==='mouse'&&<MousePage state={state} send={send}/>} {page==='profiles'&&<Profiles state={state} send={send}/>} {page==='diagnostics'&&<Diagnostics state={state}/>} {page==='settings'&&<SettingsPage state={state}/>}</div></main></div>
 }
 

@@ -1,5 +1,6 @@
 import Foundation
 import Network
+import CryptoKit
 
 public final class LocalServer: @unchecked Sendable {
     private let queue = DispatchQueue(label: "com.nxjce.local-server")
@@ -8,6 +9,7 @@ public final class LocalServer: @unchecked Sendable {
     private let root: URL
     private var listener: NWListener?
     private var clients: [ObjectIdentifier: NWConnection] = [:]
+    private var webSocketBuffers: [ObjectIdentifier: Data] = [:]
     public let sessionToken: String
     public let port: UInt16 = 8765
 
@@ -27,12 +29,14 @@ public final class LocalServer: @unchecked Sendable {
             if case .failed(let error) = state { NSLog("NX-JCE local server failed: %@", error.localizedDescription) }
         }
         listener.start(queue: queue)
+        NSLog("NX-JCE local server starting on 127.0.0.1:%d", port)
     }
 
     public func stop() {
         listener?.cancel(); listener = nil
         clients.values.forEach { $0.cancel() }
         clients.removeAll()
+        webSocketBuffers.removeAll()
     }
 
     public var url: URL { URL(string: "http://127.0.0.1:\(port)/?token=\(sessionToken)")! }
@@ -42,11 +46,14 @@ public final class LocalServer: @unchecked Sendable {
         receiveHTTP(on: connection)
     }
 
-    private func receiveHTTP(on connection: NWConnection) {
+    private func receiveHTTP(on connection: NWConnection, buffer: Data = Data()) {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { [weak self] data, _, isComplete, error in
             guard let self, let data, !data.isEmpty, error == nil else { connection.cancel(); return }
-            guard let request = String(data: data, encoding: .utf8), request.contains("\r\n\r\n") else {
-                if !isComplete { self.receiveHTTP(on: connection) } else { connection.cancel() }
+            var accumulated = buffer
+            accumulated.append(data)
+            let delimiter = Data([13, 10, 13, 10])
+            guard let headerEnd = accumulated.range(of: delimiter), let request = String(data: accumulated[..<headerEnd.lowerBound], encoding: .utf8) else {
+                if !isComplete { self.receiveHTTP(on: connection, buffer: accumulated) } else { connection.cancel() }
                 return
             }
             let lines = request.components(separatedBy: "\r\n")
@@ -60,7 +67,10 @@ public final class LocalServer: @unchecked Sendable {
             guard parts.count >= 2 else { connection.cancel(); return }
             let path = parts[1]
             let queryToken = URLComponents(string: "http://127.0.0.1\(path)")?.queryItems?.first(where: { $0.name == "token" })?.value
-            if headers["upgrade"]?.lowercased() == "websocket" && queryToken == self.sessionToken && self.validWebSocketOrigin(headers["origin"]) {
+            let upgradeHeader = headers["upgrade"]?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let isUpgrade = upgradeHeader == "websocket"
+            let validOrigin = self.validWebSocketOrigin(headers["origin"])
+            if isUpgrade && queryToken == self.sessionToken && validOrigin {
                 self.upgrade(connection, headers: headers)
             } else {
                 self.serve(path: path, headers: headers, on: connection)
@@ -74,23 +84,36 @@ public final class LocalServer: @unchecked Sendable {
     }
 
     private func upgrade(_ connection: NWConnection, headers: [String: String]) {
-        guard let key = headers["sec-websocket-key"] else { connection.cancel(); return }
+        guard let key = headers["sec-websocket-key"] else {
+            connection.cancel()
+            return
+        }
         let accept = WebSocketHandshake.accept(for: key)
         let response = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: \(accept)\r\n\r\n"
-        connection.send(content: Data(response.utf8), completion: .contentProcessed { [weak self] _ in
+        connection.send(content: Data(response.utf8), completion: .contentProcessed { [weak self] result in
+            if result != nil { NSLog("NX-JCE WebSocket upgrade failed: %@", String(describing: result)) }
             guard let self else { return }
             self.clients[ObjectIdentifier(connection)] = connection
+            self.webSocketBuffers[ObjectIdentifier(connection)] = Data()
+            NSLog("NX-JCE WebSocket connected")
             self.sendState(to: connection)
             self.receiveWebSocket(on: connection)
         })
     }
 
     private func receiveWebSocket(on connection: NWConnection) {
-        connection.receive(minimumIncompleteLength: 2, maximumLength: 65_536) { [weak self] data, _, isComplete, error in
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { [weak self] data, _, isComplete, error in
             guard let self, let data, error == nil, !data.isEmpty else {
                 self?.remove(connection); return
             }
-            if let message = WebSocketFrame.decodeText(data) { self.handle(message) }
+            let id = ObjectIdentifier(connection)
+            var buffer = self.webSocketBuffers[id, default: Data()]
+            buffer.append(data)
+            while let frame = WebSocketFrame.decodeTextFrame(buffer) {
+                buffer.removeFirst(frame.consumed)
+                if let message = frame.text { self.handle(message) }
+            }
+            self.webSocketBuffers[id] = buffer
             if !isComplete { self.receiveWebSocket(on: connection) } else { self.remove(connection) }
         }
     }
@@ -111,6 +134,11 @@ public final class LocalServer: @unchecked Sendable {
 
     private func serve(path: String, headers: [String: String], on connection: NWConnection) {
         let requestPath = path.split(separator: "?").first.map(String.init) ?? "/"
+        if requestPath == "/api/session" {
+            let body = Data("{\"token\":\"\(sessionToken)\",\"url\":\"\(url.absoluteString)\"}".utf8)
+            sendHTTP(status: "200 OK", contentType: "application/json", body: body, on: connection)
+            return
+        }
         if requestPath == "/api/state" {
             let body = StateSerialization.encode(engine: engine, store: appState)
             sendHTTP(status: "200 OK", contentType: "application/json", body: body, on: connection)
@@ -143,7 +171,10 @@ public final class LocalServer: @unchecked Sendable {
     }
 
     private func remove(_ connection: NWConnection) {
-        clients.removeValue(forKey: ObjectIdentifier(connection)); connection.cancel()
+        let id = ObjectIdentifier(connection)
+        clients.removeValue(forKey: id)
+        webSocketBuffers.removeValue(forKey: id)
+        connection.cancel()
     }
 
     private func mimeType(for ext: String) -> String {
@@ -153,9 +184,8 @@ public final class LocalServer: @unchecked Sendable {
 
 private enum WebSocketHandshake {
     static func accept(for key: String) -> String {
-        // RFC 6455 uses SHA-1 here. CryptoKit is unnecessary for the tiny server;
-        // the pure Swift implementation keeps the Command Line Tools build self-contained.
-        SHA1.digest(Data((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").utf8)).base64EncodedString()
+        let input = Data((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").utf8)
+        return Data(Insecure.SHA1.hash(data: input)).base64EncodedString()
     }
 }
 
@@ -175,8 +205,13 @@ private enum WebSocketFrame {
         return frame + data
     }
 
-    static func decodeText(_ data: Data) -> String? {
-        guard data.count >= 2, data[0] & 0x0f == 1 else { return nil }
+    struct DecodedFrame { let text: String?; let consumed: Int }
+
+    static func decodeTextFrame(_ data: Data) -> DecodedFrame? {
+        guard data.count >= 2 else { return nil }
+        let opcode = data[0] & 0x0f
+        if opcode == 8 { return DecodedFrame(text: nil, consumed: data.count) }
+        guard opcode == 1 else { return nil }
         var index = 2
         var length = Int(data[1] & 0x7f)
         if length == 126 { guard data.count >= 4 else { return nil }; length = Int(data[2]) << 8 | Int(data[3]); index = 4 }
@@ -184,32 +219,7 @@ private enum WebSocketFrame {
         guard data[1] & 0x80 != 0, data.count >= index + 4 + length else { return nil }
         let mask = Array(data[index..<index + 4]); index += 4
         let payload = data[index..<index + length].enumerated().map { $0.element ^ mask[$0.offset % 4] }
-        return String(data: Data(payload), encoding: .utf8)
+        return DecodedFrame(text: String(data: Data(payload), encoding: .utf8), consumed: index + length)
     }
 }
 
-private enum SHA1 {
-    static func digest(_ data: Data) -> Data {
-        var bytes = Array(data) + [0x80]
-        while bytes.count % 64 != 56 { bytes.append(0) }
-        let bitLength = UInt64(data.count) * 8
-        bytes += (0..<8).reversed().map { UInt8((bitLength >> (UInt64($0) * 8)) & 0xff) }
-        var h: [UInt32] = [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0]
-        for chunkStart in stride(from: 0, to: bytes.count, by: 64) {
-            var w = Array(repeating: UInt32(0), count: 80)
-            for i in 0..<16 { let j = chunkStart + i * 4; w[i] = UInt32(bytes[j]) << 24 | UInt32(bytes[j+1]) << 16 | UInt32(bytes[j+2]) << 8 | UInt32(bytes[j+3]) }
-            for i in 16..<80 { w[i] = (w[i-3] ^ w[i-8] ^ w[i-14] ^ w[i-16]).rotatedLeft(1) }
-            var (a,b,c,d,e) = (h[0],h[1],h[2],h[3],h[4])
-            for i in 0..<80 {
-                let f: UInt32, k: UInt32
-                switch i { case 0..<20: f = (b & c) | ((~b) & d); k = 0x5A827999; case 20..<40: f = b ^ c ^ d; k = 0x6ED9EBA1; case 40..<60: f = (b & c) | (b & d) | (c & d); k = 0x8F1BBCDC; default: f = b ^ c ^ d; k = 0xCA62C1D6 }
-                let temp = a.rotatedLeft(5) &+ f &+ e &+ k &+ w[i]
-                e = d; d = c; c = b.rotatedLeft(30); b = a; a = temp
-            }
-            h[0] &+= a; h[1] &+= b; h[2] &+= c; h[3] &+= d; h[4] &+= e
-        }
-        var output = Data(); h.forEach { value in output.append(contentsOf: [UInt8(value >> 24), UInt8(value >> 16), UInt8(value >> 8), UInt8(value)]) }; return output
-    }
-}
-
-private extension UInt32 { func rotatedLeft(_ n: UInt32) -> UInt32 { (self << n) | (self >> (32 - n)) } }

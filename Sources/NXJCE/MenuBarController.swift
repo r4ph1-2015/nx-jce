@@ -1,12 +1,13 @@
 import AppKit
 
-public final class MenuBarController {
+public final class MenuBarController: NSObject {
     private let statusItem: NSStatusItem
     private let lifecycle: ApplicationLifecycle
 
     public init(lifecycle: ApplicationLifecycle) {
-        self.lifecycle = lifecycle
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        self.lifecycle = lifecycle
+        super.init()
         statusItem.button?.title = "NX-JCE"
         let menu = NSMenu()
         menu.addItem(NSMenuItem(title: "Open Dashboard", action: #selector(openDashboard), keyEquivalent: "o"))
