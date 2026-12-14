@@ -9,6 +9,7 @@ public final class BluetoothManager: NSObject, @unchecked Sendable {
     private var controlNotification: IOBluetoothUserNotification?
     private var interruptNotification: IOBluetoothUserNotification?
     private var channels: [ObjectIdentifier: IOBluetoothL2CAPChannel] = [:]
+    private var syncResetWorkItem: DispatchWorkItem?
 
     public init(engine: ControllerEngine, appState: AppStateStore) {
         self.engine = engine
@@ -25,6 +26,7 @@ public final class BluetoothManager: NSObject, @unchecked Sendable {
 
     public func stop() {
         running = false
+        syncResetWorkItem?.cancel(); syncResetWorkItem = nil
         controlNotification?.unregister(); controlNotification = nil
         interruptNotification?.unregister(); interruptNotification = nil
         channels.values.forEach { _ = $0.close() }
@@ -43,6 +45,29 @@ public final class BluetoothManager: NSObject, @unchecked Sendable {
         guard appState.bluetoothSnapshot().adapterAvailable else { return "Bluetooth adapter unavailable" }
         advertiseClassicHID()
         return appState.bluetoothSnapshot().advertisementStatus
+    }
+
+    public func syncController() -> String {
+        guard appState.bluetoothSnapshot().adapterAvailable else { return "Bluetooth adapter unavailable" }
+        advertiseClassicHID()
+        guard serviceRecord != nil else { return appState.bluetoothSnapshot().advertisementStatus }
+        syncResetWorkItem?.cancel()
+        appState.updateBluetooth {
+            $0.advertising = true
+            $0.advertisementStatus = "Sync window active"
+            $0.emulationStatus = "Sync requested; waiting for Switch"
+            if $0.connection != .connected { $0.connection = .advertising }
+        }
+        let reset = DispatchWorkItem { [weak self] in
+            guard let self, self.running else { return }
+            self.appState.updateBluetooth {
+                $0.advertisementStatus = "Classic HID SDP service published"
+                if $0.connection != .connected { $0.emulationStatus = "Advertising; Switch handshake unverified" }
+            }
+        }
+        syncResetWorkItem = reset
+        DispatchQueue.main.asyncAfter(deadline: .now() + 20, execute: reset)
+        return "Sync window active"
     }
 
     public func stopEmulation() {

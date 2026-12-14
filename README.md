@@ -58,7 +58,7 @@ Enable NX-JCE under System Settings → Privacy & Security → Accessibility and
 
 The built-in adapter is inspected through the public IOBluetooth host-controller API. NX-JCE now publishes a transient Classic HID SDP record and registers public L2CAP incoming-channel notifications when the app starts. Nintendo Switch Pro emulation still requires the expected initialization, pairing/connection handling, keepalive, and report exchange, so this build reports advertisement separately from a verified Switch connection.
 
-The app therefore reports the adapter, peripheral-emulation capability, advertising, pairing, and Switch connection as separate states. It never presents an unavailable transport as connected. Physical Nintendo Switch pairing is **not tested in this build** and must not be inferred from the adapter being present. See `docs/bluetooth-research.md` for the investigation and known limits.
+The app therefore reports the adapter, peripheral-emulation capability, advertising, pairing, and Switch connection as separate states. Use **Sync controller** on the Dashboard to open a 20-second pairing window, then put Switch 1 in Controllers → Change Grip/Order. It never presents an unavailable transport as connected. Physical Nintendo Switch pairing is **not tested in this build** and must not be inferred from the adapter being present. See `docs/bluetooth-research.md` for the investigation and known limits.
 
 ## Keyboard mappings
 

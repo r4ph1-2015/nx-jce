@@ -9,10 +9,13 @@ public final class ApplicationLifecycle: @unchecked Sendable {
     private var server: LocalServer!
 
     public init() {
-        bluetooth = BluetoothManager(engine: engine, appState: appState)
+        let bluetooth = BluetoothManager(engine: engine, appState: appState)
+        self.bluetooth = bluetooth
         input = InputManager(engine: engine)
         let root = Self.webRoot()
-        server = LocalServer(engine: engine, appState: appState, root: root)
+        server = LocalServer(engine: engine, appState: appState, root: root) { [weak bluetooth] in
+            bluetooth?.syncController() ?? "Bluetooth manager unavailable"
+        }
     }
 
     public func start() {

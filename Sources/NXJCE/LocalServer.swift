@@ -7,16 +7,18 @@ public final class LocalServer: @unchecked Sendable {
     private let engine: ControllerEngine
     private let appState: AppStateStore
     private let root: URL
+    private let syncController: () -> String
     private var listener: NWListener?
     private var clients: [ObjectIdentifier: NWConnection] = [:]
     private var webSocketBuffers: [ObjectIdentifier: Data] = [:]
     public let sessionToken: String
     public let port: UInt16 = 8765
 
-    public init(engine: ControllerEngine, appState: AppStateStore, root: URL) {
+    public init(engine: ControllerEngine, appState: AppStateStore, root: URL, syncController: @escaping () -> String) {
         self.engine = engine
         self.appState = appState
         self.root = root
+        self.syncController = syncController
         self.sessionToken = UUID().uuidString.replacingOccurrences(of: "-", with: "")
         engine.observe { [weak self] _ in self?.broadcast() }
     }
@@ -126,6 +128,7 @@ public final class LocalServer: @unchecked Sendable {
         case "setCapture": engine.setCapture(object["enabled"] as? Bool ?? false)
         case "setMouseMode": engine.setMouseMode(object["enabled"] as? Bool ?? false)
         case "emergencyStop": engine.emergencyStop()
+        case "sync": _ = syncController(); broadcast()
         case "profile": engine.setProfile(object["name"] as? String ?? "Default")
         case "button": engine.apply(InputEvent(type: "button", name: object["name"] as? String, value: (object["pressed"] as? Bool ?? false) ? 1 : 0))
         case "dpad": engine.apply(InputEvent(type: "dpad", name: object["direction"] as? String ?? "center"))
