@@ -56,7 +56,7 @@ Enable NX-JCE under System Settings → Privacy & Security → Accessibility and
 
 ## Bluetooth compatibility and controller pairing
 
-The built-in adapter is inspected through the public IOBluetooth host-controller API. macOS exposes APIs for accessing remote devices, L2CAP channels, SDP records, and Bluetooth LE peripheral advertising, but this project does not claim that those APIs provide a supported Bluetooth Classic HID peripheral role for third-party apps. Nintendo Switch Pro emulation requires more than a generic HID report: it needs the expected Classic HID/SDP behavior, initialization, pairing/connection handling, keepalive, and report exchange.
+The built-in adapter is inspected through the public IOBluetooth host-controller API. NX-JCE now publishes a transient Classic HID SDP record and registers public L2CAP incoming-channel notifications when the app starts. Nintendo Switch Pro emulation still requires the expected initialization, pairing/connection handling, keepalive, and report exchange, so this build reports advertisement separately from a verified Switch connection.
 
 The app therefore reports the adapter, peripheral-emulation capability, advertising, pairing, and Switch connection as separate states. It never presents an unavailable transport as connected. Physical Nintendo Switch pairing is **not tested in this build** and must not be inferred from the adapter being present. See `docs/bluetooth-research.md` for the investigation and known limits.
 
@@ -77,7 +77,7 @@ The intended user data directory is `~/Library/Application Support/NX-JCE/`. The
 - If the app is blocked, confirm the source and follow the quarantine command above.
 - If global input is inactive, grant Accessibility/Input Monitoring permission and restart NX-JCE.
 - If the dashboard is offline, quit and relaunch the app; the local server should be at `http://127.0.0.1:8765`.
-- An available Bluetooth adapter does not mean that macOS exposes a Bluetooth Classic HID peripheral role. Treat the Diagnostics page as authoritative for each separate capability.
+- An available adapter and a published SDP record do not prove that the Switch can discover, pair with, or complete the Nintendo controller handshake. Treat the Diagnostics page as authoritative for each separate capability.
 
 ## Build instructions
 
@@ -91,7 +91,7 @@ swift test
 
 ## Known limitations
 
-The Mac-only Bluetooth Classic HID peripheral transport is incomplete because no supported public macOS API has been established for creating the required Nintendo Switch-facing peripheral service. No Raspberry Pi, ESP32, Arduino, bridge computer, external Bluetooth adapter, or external server is required or silently substituted. The app includes the complete Mac-side engine, UI, local server, diagnostics, report encoding, and transport boundary so the unsupported portion is visible and testable.
+The Mac-only Bluetooth Classic HID peripheral transport is experimental. The app can publish the HID SDP record and receive incoming L2CAP channel-open notifications using public IOBluetooth APIs, but Nintendo-specific protocol behavior and physical Switch pairing remain unverified. No Raspberry Pi, ESP32, Arduino, bridge computer, external Bluetooth adapter, or external server is required or silently substituted.
 
 ## License
 

@@ -15,9 +15,11 @@ public struct BluetoothStatus: Codable {
     public var address = "Unavailable"
     public var chipset = "Unknown"
     public var peripheralSupported = false
-    public var emulationStatus = "Unavailable on public macOS APIs"
+    public var advertising = false
+    public var advertisementStatus = "Not started"
+    public var emulationStatus = "Experimental Classic HID service"
     public var connection: ConnectionState = .unavailable
-    public var note = "macOS does not expose a supported Bluetooth Classic HID peripheral API to third-party apps."
+    public var note = "NX-JCE can publish a temporary Classic HID SDP service. Switch pairing and Nintendo handshake remain unverified."
 }
 
 public struct DiagnosticsSnapshot: Codable {
@@ -54,6 +56,10 @@ public final class AppStateStore: @unchecked Sendable {
 
     public func updateDiagnostics(_ body: (inout DiagnosticsSnapshot) -> Void) {
         lock.lock(); body(&diagnostics); lock.unlock()
+    }
+
+    public func updateBluetooth(_ body: (inout BluetoothStatus) -> Void) {
+        lock.lock(); body(&bluetooth); lock.unlock()
     }
 
     public func refreshBluetooth() {

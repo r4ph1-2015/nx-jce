@@ -37,6 +37,7 @@ public final class LocalServer: @unchecked Sendable {
         clients.values.forEach { $0.cancel() }
         clients.removeAll()
         webSocketBuffers.removeAll()
+        appState.updateDiagnostics { $0.websocketClients = 0 }
     }
 
     public var url: URL { URL(string: "http://127.0.0.1:\(port)/?token=\(sessionToken)")! }
@@ -95,6 +96,7 @@ public final class LocalServer: @unchecked Sendable {
             guard let self else { return }
             self.clients[ObjectIdentifier(connection)] = connection
             self.webSocketBuffers[ObjectIdentifier(connection)] = Data()
+            self.appState.updateDiagnostics { $0.websocketClients = self.clients.count }
             NSLog("NX-JCE WebSocket connected")
             self.sendState(to: connection)
             self.receiveWebSocket(on: connection)
@@ -172,8 +174,9 @@ public final class LocalServer: @unchecked Sendable {
 
     private func remove(_ connection: NWConnection) {
         let id = ObjectIdentifier(connection)
-        clients.removeValue(forKey: id)
+        let removed = clients.removeValue(forKey: id) != nil
         webSocketBuffers.removeValue(forKey: id)
+        if removed { appState.updateDiagnostics { $0.websocketClients = clients.count } }
         connection.cancel()
     }
 
